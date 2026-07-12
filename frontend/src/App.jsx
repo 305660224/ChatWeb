@@ -67,8 +67,17 @@ export default function App() {
   }
 
   useEffect(() => {
-    loadMessages();
-  }, []);
+  loadMessages();
+
+  const intervalId =
+    setInterval(() => {
+      loadMessages();
+    }, 3000);
+
+  return () => {
+    clearInterval(intervalId);
+  };
+}, []);
 
   return (
     <main className="container py-4">
