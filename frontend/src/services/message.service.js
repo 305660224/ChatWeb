@@ -36,3 +36,15 @@ export async function sendMessage(message) {
 
   return processResponse(response);
 }
+
+// Función para esperar nuevos mensajes
+export async function waitForMessages(after,signal) {
+  const response = await fetch(
+    `${API_URL}/api/messages/wait?after=${after}`,
+    {
+      signal
+    }
+  );
+
+  return processResponse(response);
+}

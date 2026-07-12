@@ -1,14 +1,17 @@
 import {
   useEffect,
+  useRef,
   useState
 } from "react";
 
 import MessageForm from "./components/MessageForm";
 import MessageList from "./components/MessageList";
 
+//Se importa la función waitForMessages para la comunicación asíncrona
 import {
   getMessages,
-  sendMessage
+  sendMessage,
+  waitForMessages
 } from "./services/message.service";
 
 export default function App() {
@@ -24,6 +27,9 @@ export default function App() {
   const [loading, setLoading] =
     useState(false);
 
+  //Referencia para almacenar el ID del último mensaje recibido
+  const lastMessageIdRef = useRef(0);
+
   async function loadMessages() {
     try {
       setLoading(true);
@@ -33,6 +39,9 @@ export default function App() {
         await getMessages();
 
       setMessages(data.messages);
+      
+      // Actualizar el ID del último mensaje recibido
+      lastMessageIdRef.current = data.messages.at(-1)?.id ?? 0;
     } catch (currentError) {
       setError(
         currentError.message
@@ -67,15 +76,69 @@ export default function App() {
   }
 
   useEffect(() => {
-  loadMessages();
+  let active = true;
 
-  const intervalId =
-    setInterval(() => {
-      loadMessages();
-    }, 3000);
+  const controller =
+    new AbortController();
+
+  async function startLongPolling() {
+    while (active) {
+      try {
+        const data =
+          await waitForMessages(
+            lastMessageIdRef.current,
+            controller.signal
+          );
+
+        if (!active) {
+          break;
+        }
+
+        if (
+          data.messages.length > 0
+        ) {
+          setMessages(
+            (currentMessages) => [
+              ...currentMessages,
+              ...data.messages
+            ]
+          );
+
+          lastMessageIdRef.current =
+            data.messages.at(-1).id;
+        }
+      } catch (currentError) {
+        if (
+          currentError.name ===
+            "AbortError" ||
+          !active
+        ) {
+          break;
+        }
+
+        setError(
+          currentError.message
+        );
+
+        await new Promise(
+          (resolve) => {
+            setTimeout(
+              resolve,
+              3000
+            );
+          }
+        );
+      }
+    }
+  }
+
+  loadMessages().then(() => {
+    startLongPolling();
+  });
 
   return () => {
-    clearInterval(intervalId);
+    active = false;
+    controller.abort();
   };
 }, []);
 
