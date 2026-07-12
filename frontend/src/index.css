@@ -1,0 +1,28 @@
+body {
+  min-width: 320px;
+  min-height: 100vh;
+  background-color: #f4f7fb;
+}
+
+.message-container {
+  height: 420px;
+  overflow-y: auto;
+}
+
+.message-bubble {
+  max-width: 75%;
+  padding: 12px 16px;
+  border-radius: 16px;
+}
+
+.own-message {
+  color: white;
+  background-color: #0d6efd;
+  border-bottom-right-radius: 4px;
+}
+
+.other-message {
+  color: #212529;
+  background-color: #e9ecef;
+  border-bottom-left-radius: 4px;
+}
