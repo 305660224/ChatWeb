@@ -1,6 +1,13 @@
 const API_URL =
   import.meta.env.VITE_API_URL;
 
+// Función para crear la conexión SSE
+export function createEventConnection() {
+  return new EventSource(
+    `${API_URL}/api/messages/events`
+  );
+}
+
 async function processResponse(response) {
   const data = await response.json();
 

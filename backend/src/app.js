@@ -12,6 +12,9 @@ import {
 //Colección para las solicitudes pendientes:
 let waitingClients = [];
 
+//Colección para los clientes SSE:
+let sseClients = [];
+
 const app = express();
 
 const PORT = Number(
@@ -31,6 +34,7 @@ app.use(
 app.use(express.json());
 
 //Función para notificar a los clientes pendientes:
+/*
 function notifyWaitingClients() {
   const clients = [
     ...waitingClients
@@ -53,6 +57,25 @@ function notifyWaitingClients() {
         messages: newMessages
       });
     }
+  }
+}
+  */
+
+//Función para notificar a los clientes SSE:
+function notifySseClients(
+  message
+) {
+  const data =
+    JSON.stringify(message);
+
+  for (const client of sseClients) {
+    client.response.write(
+      "event: new-message\n"
+    );
+
+    client.response.write(
+      `data: ${data}\n\n`
+    );
   }
 }
 
@@ -112,7 +135,10 @@ app.post("/api/messages", (req, res) => {
   });
 
   // Notificar a los clientes pendientes:
-  notifyWaitingClients();
+  //notifyWaitingClients();
+
+  // Notificar a los clientes SSE:
+  notifySseClients(newMessage);
 
   res.status(201).json({
     success: true,
@@ -121,6 +147,7 @@ app.post("/api/messages", (req, res) => {
 });
 
 //Nuevo endpoint para la comunicación asíncrona:
+/*
 app.get("/api/messages/wait",(req, res) => {
     const after = Number(
       req.query.after ?? 0
@@ -185,6 +212,66 @@ app.get("/api/messages/wait",(req, res) => {
             currentClient.id !==
             client.id
         );
+    });
+  }
+);
+*/
+
+//Nuevo endpoint para SSE:
+app.get("/api/messages/events",(req, res) => {
+    res.setHeader(
+      "Content-Type",
+      "text/event-stream"
+    );
+
+    res.setHeader(
+      "Cache-Control",
+      "no-cache"
+    );
+
+    res.setHeader(
+      "Connection",
+      "keep-alive"
+    );
+
+    res.setHeader(
+      "X-Accel-Buffering",
+      "no"
+    );
+
+    res.flushHeaders();
+
+    res.write(
+      ": conexión establecida\n\n"
+    );
+
+    const client = {
+      id:
+        Date.now() +
+        Math.random(),
+      response: res
+    };
+
+    sseClients.push(client);
+
+    const heartbeat =
+      setInterval(() => {
+        res.write(
+          ": keep-alive\n\n"
+        );
+      }, 15000);
+
+    req.on("close", () => {
+      clearInterval(heartbeat);
+
+      sseClients =
+        sseClients.filter(
+          (currentClient) =>
+            currentClient.id !==
+            client.id
+        );
+
+      res.end();
     });
   }
 );

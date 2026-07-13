@@ -11,7 +11,8 @@ import MessageList from "./components/MessageList";
 import {
   getMessages,
   sendMessage,
-  waitForMessages
+  //waitForMessages
+  createEventConnection
 } from "./services/message.service";
 
 export default function App() {
@@ -39,7 +40,7 @@ export default function App() {
         await getMessages();
 
       setMessages(data.messages);
-      
+
       // Actualizar el ID del último mensaje recibido
       lastMessageIdRef.current = data.messages.at(-1)?.id ?? 0;
     } catch (currentError) {
@@ -51,19 +52,12 @@ export default function App() {
     }
   }
 
+  // Función para enviar un mensaje (Modificada)
   async function handleSend(message) {
     try {
       setError("");
 
-      const response =
-        await sendMessage(message);
-
-      setMessages(
-        (currentMessages) => [
-          ...currentMessages,
-          response.data
-        ]
-      );
+      await sendMessage(message);
 
       return true;
     } catch (currentError) {
@@ -75,72 +69,57 @@ export default function App() {
     }
   }
 
+  //Modificación del useEffect para usar SSE en lugar de la comunicación asíncrona
   useEffect(() => {
-  let active = true;
+    loadMessages();
 
-  const controller =
-    new AbortController();
+    const eventSource =
+      createEventConnection();
 
-  async function startLongPolling() {
-    while (active) {
-      try {
-        const data =
-          await waitForMessages(
-            lastMessageIdRef.current,
-            controller.signal
-          );
+    eventSource.onopen = () => {
+      console.log(
+        "Conexión SSE establecida"
+      );
+    };
 
-        if (!active) {
-          break;
-        }
+    eventSource.addEventListener(
+      "new-message",
+      (event) => {
+        const message =
+          JSON.parse(event.data);
 
-        if (
-          data.messages.length > 0
-        ) {
-          setMessages(
-            (currentMessages) => [
+        setMessages(
+          (currentMessages) => {
+            const exists =
+              currentMessages.some(
+                (currentMessage) =>
+                  currentMessage.id ===
+                  message.id
+              );
+
+            if (exists) {
+              return currentMessages;
+            }
+
+            return [
               ...currentMessages,
-              ...data.messages
-            ]
-          );
-
-          lastMessageIdRef.current =
-            data.messages.at(-1).id;
-        }
-      } catch (currentError) {
-        if (
-          currentError.name ===
-            "AbortError" ||
-          !active
-        ) {
-          break;
-        }
-
-        setError(
-          currentError.message
-        );
-
-        await new Promise(
-          (resolve) => {
-            setTimeout(
-              resolve,
-              3000
-            );
+              message
+            ];
           }
         );
       }
-    }
-  }
+    );
 
-  loadMessages().then(() => {
-    startLongPolling();
-  });
+    eventSource.onerror = () => {
+      setError(
+        "La conexión SSE se interrumpió."
+      );
+    };
 
-  return () => {
-    active = false;
-    controller.abort();
-  };
-}, []);
+    return () => {
+      eventSource.close();
+    };
+  }, []);
 
   return (
     <main className="container py-4">
