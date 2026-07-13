@@ -3,6 +3,16 @@ import "dotenv/config";
 import cors from "cors";
 import express from "express";
 
+//import { createServer } from "node:http";
+import {
+  createServer
+} from "node:http";
+
+//import { Server } from "socket.io";
+import {
+  Server
+} from "socket.io";
+
 import {
   createMessage,
   getAllMessages,
@@ -24,6 +34,19 @@ const PORT = Number(
 const FRONTEND_URL =
   process.env.FRONTEND_URL ??
   "http://localhost:5173";
+
+  //convertir la app de express en un servidor HTTP
+const httpServer = createServer(app);
+
+//convertir el servidor HTTP en un servidor de WebSocket
+const io = new Server(
+  httpServer,
+  {
+    cors: {
+      origin: FRONTEND_URL
+    }
+  }
+);
 
 app.use(
   cors({
@@ -276,7 +299,155 @@ app.get("/api/messages/events",(req, res) => {
   }
 );
 
-app.listen(PORT, () => {
+//Evento de conexión de Socket.IO:
+const connectedUsers =
+  new Map();
+
+io.on(
+  "connection",
+  (socket) => {
+    console.log(
+      `Cliente conectado: ${socket.id}`
+    );
+
+    socket.on(
+      "register-user",
+      (user) => {
+        const cleanUser =
+          typeof user === "string"
+            ? user.trim()
+            : "";
+
+        if (
+          cleanUser.length < 3 ||
+          cleanUser.length > 20
+        ) {
+          socket.emit(
+            "chat-error",
+            {
+              message:
+                "El nombre no es válido."
+            }
+          );
+
+          return;
+        }
+
+        connectedUsers.set(
+          socket.id,
+          cleanUser
+        );
+
+        io.emit(
+          "connected-users",
+          Array.from(
+            connectedUsers.values()
+          )
+        );
+      }
+    );
+
+    socket.on(
+      "send-message",
+      (messageData) => {
+        const user =
+          connectedUsers.get(
+            socket.id
+          );
+
+        const content =
+          typeof messageData?.content ===
+          "string"
+            ? messageData.content.trim()
+            : "";
+
+        if (!user) {
+          socket.emit(
+            "chat-error",
+            {
+              message:
+                "Debe registrar un usuario."
+            }
+          );
+
+          return;
+        }
+
+        if (
+          content.length < 1 ||
+          content.length > 300
+        ) {
+          socket.emit(
+            "chat-error",
+            {
+              message:
+                "El mensaje no es válido."
+            }
+          );
+
+          return;
+        }
+
+        const newMessage =
+          createMessage({
+            user,
+            content
+          });
+
+        io.emit(
+          "new-message",
+          newMessage
+        );
+      }
+    );
+
+    socket.on(
+      "typing",
+      (isTyping) => {
+        const user =
+          connectedUsers.get(
+            socket.id
+          );
+
+        if (!user) {
+          return;
+        }
+
+        socket.broadcast.emit(
+          "user-typing",
+          {
+            user,
+            isTyping:
+              Boolean(isTyping)
+          }
+        );
+      }
+    );
+
+    socket.on(
+      "disconnect",
+      () => {
+        connectedUsers.delete(
+          socket.id
+        );
+
+        io.emit(
+          "connected-users",
+          Array.from(
+            connectedUsers.values()
+          )
+        );
+
+        console.log(
+          `Cliente desconectado: ${socket.id}`
+        );
+      }
+    );
+  }
+);
+
+//app.listen(PORT, () => {
+  httpServer.listen(PORT,() => {
   console.log(
     `Servidor disponible en http://localhost:${PORT}`
   );

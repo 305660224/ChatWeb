@@ -3,6 +3,7 @@ import { useState } from "react";
 export default function MessageForm({
   user,
   onSend,
+  onTyping,//Agregado para manejar el evento de tipeo
   disabled
 }) {
   const [content, setContent] =
@@ -25,6 +26,7 @@ export default function MessageForm({
 
     if (sent) {
       setContent("");
+      onTyping?.(false);//Se notifica que dejó de tipear
     }
   }
 
@@ -50,11 +52,16 @@ export default function MessageForm({
             maxLength="300"
             value={content}
             disabled={disabled}
-            onChange={(event) =>
-              setContent(
-                event.target.value
-              )
-            }
+            onChange={(event) => {
+              const newContent =
+                event.target.value;
+
+              setContent(newContent);
+
+              onTyping?.(
+                newContent.trim().length > 0
+              );
+            }}
           />
 
           <button
