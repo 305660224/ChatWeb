@@ -1,344 +1,205 @@
-import {
-  useEffect,
-  useRef,
-  useState
-} from "react";
-
-//Agregado
-import {
-  socket
-} from "./services/socket.service";
-
-import MessageForm from "./components/MessageForm";
-import MessageList from "./components/MessageList";
-
-//Se importa la función waitForMessages para la comunicación asíncrona
-import {
-  getMessages,
-  sendMessage,
-  //waitForMessages
-  createEventConnection
-} from "./services/message.service";
+import { useEffect, useState, useRef } from 'react';
+import { socket } from './services/socket.service';
+import { getRequests, createRequest, updateStatus, cancelRequest, resolveRequest } from './services/api.service';
+import { pollRequests } from './services/polling.service';
+import { longPoll } from './services/longpolling.service';
+import { createSSEConnection } from './services/sse.service';
+import RequestForm from './components/RequestForm';
+import RequestList from './components/RequestList';
 
 export default function App() {
-  const [user, setUser] =
-    useState("");
+  const [requests, setRequests] = useState([]);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [mode, setMode] = useState('sync');
+  const lastIdRef = useRef(0);
+  const abortControllerRef = useRef(null);
 
-  const [messages, setMessages] =
-    useState([]);
-
-  const [error, setError] =
-    useState("");
-
-  const [loading, setLoading] =
-    useState(false);
-
-  //Referencia para almacenar el ID del último mensaje recibido
-  const lastMessageIdRef = useRef(0);
-
-  // Estado para manejar la lista de usuarios conectados y el usuario conectados
-  const [
-    connectedUsers,
-    setConnectedUsers
-  ] = useState([]);
-
-  // Estado para manejar el usuario que está escribiendo
-  const [
-    typingUser,
-    setTypingUser
-  ] = useState("");
-
-  // Estado para manejar la conexión de Socket.IO
-  const [
-    connected,
-    setConnected
-  ] = useState(false);
-
-
-  async function loadMessages() {
+  const loadRequests = async (method = 'sync') => {
     try {
       setLoading(true);
-      setError("");
-
-      const data =
-        await getMessages();
-
-      setMessages(data.messages);
-
-      // Actualizar el ID del último mensaje recibido
-      lastMessageIdRef.current = data.messages.at(-1)?.id ?? 0;
-    } catch (currentError) {
-      setError(
-        currentError.message
-      );
+      setError('');
+      let data;
+      if (method === 'polling') {
+        data = await pollRequests();
+      } else {
+        const result = await getRequests();
+        data = result.data;
+      }
+      setRequests(data);
+      if (data.length > 0) lastIdRef.current = data[0].id;
+    } catch (err) {
+      setError(err.message);
     } finally {
       setLoading(false);
     }
-  }
+  };
 
-  // Función para manejar el evento de tipeo
-  function handleTyping(isTyping) {
-    socket.emit(
-      "typing",
-      isTyping
-    );
-  }
-
-  // Función para manejar el cambio de usuario
-  function handleUserChange(event) {
-    const newUser =
-      event.target.value;
-
-    setUser(newUser);
-
-    if (
-      socket.connected &&
-      newUser.trim().length >= 3
-    ) {
-      socket.emit(
-        "register-user",
-        newUser.trim()
-      );
-    }
-  }
-
-  // Modificado para websocket
-  async function handleSend(message) {
-    if (!socket.connected) {
-      setError(
-        "No existe conexión con el servidor."
-      );
-
-      return false;
-    }
-
-    socket.emit(
-      "send-message",
-      {
-        content: message.content
+  const handleCreate = async (formData) => {
+    try {
+      const result = await createRequest(formData);
+      if (mode === 'sync') {
+        // En modo síncrono, recargamos toda la lista desde el servidor
+        await loadRequests('sync');
+      } else {
+        setRequests(prev => [result.data, ...prev]);
+        if (result.data.id > lastIdRef.current) lastIdRef.current = result.data.id;
       }
-    );
+      // Notificar cambio para long polling y SSE
+      await fetch(`${import.meta.env.VITE_API_URL}/api/notify-change`, { method: 'POST' });
+    } catch (err) {
+      setError(err.message);
+    }
+  };
 
-    return true;
-  }
+  const handleUpdate = async (id, estado) => {
+    try {
+      const result = await updateStatus(id, estado);
+      if (mode === 'sync') {
+        await loadRequests('sync');
+      } else {
+        setRequests(prev => prev.map(r => r.id === id ? result.data : r));
+      }
+      await fetch(`${import.meta.env.VITE_API_URL}/api/notify-change`, { method: 'POST' });
+    } catch (err) {
+      setError(err.message);
+    }
+  };
 
-  //Modificado para manejar la comunicación websocket
+  const handleCancel = async (id) => {
+    try {
+      const result = await cancelRequest(id);
+      if (mode === 'sync') {
+        await loadRequests('sync');
+      } else {
+        setRequests(prev => prev.map(r => r.id === id ? result.data : r));
+      }
+      await fetch(`${import.meta.env.VITE_API_URL}/api/notify-change`, { method: 'POST' });
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
+  const handleResolve = async (id) => {
+    try {
+      const result = await resolveRequest(id);
+      if (mode === 'sync') {
+        await loadRequests('sync');
+      } else {
+        setRequests(prev => prev.map(r => r.id === id ? result.data : r));
+      }
+      await fetch(`${import.meta.env.VITE_API_URL}/api/notify-change`, { method: 'POST' });
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
+  // Polling automático (cada 10 segundos)
   useEffect(() => {
-    function handleConnect() {
-      setConnected(true);
-      setError("");
+    if (mode !== 'polling') return;
+    const interval = setInterval(() => {
+      loadRequests('polling');
+    }, 10000);
+    return () => clearInterval(interval);
+  }, [mode]);
 
-      if (
-        user.trim().length >= 3
-      ) {
-        socket.emit(
-          "register-user",
-          user.trim()
-        );
+  // Long polling
+  useEffect(() => {
+    if (mode !== 'longpolling') return;
+    let active = true;
+    const poll = async (since) => {
+      try {
+        const result = await longPoll(since, abortControllerRef.current?.signal);
+        if (!active) return;
+        if (result.data && result.data.length > 0) {
+          setRequests(result.data);
+          if (result.data.length > 0) lastIdRef.current = result.data[0].id;
+        }
+        poll(lastIdRef.current);
+      } catch (err) {
+        if (err.name !== 'AbortError') {
+          setError(err.message);
+        }
+        if (active) {
+          setTimeout(() => poll(lastIdRef.current), 1000);
+        }
       }
-    }
-
-    function handleDisconnect() {
-      setConnected(false);
-    }
-
-    function handleMessage(message) {
-      setMessages(
-        (currentMessages) => [
-          ...currentMessages,
-          message
-        ]
-      );
-    }
-
-    function handleUsers(users) {
-      setConnectedUsers(users);
-    }
-
-    function handleTyping(data) {
-      setTypingUser(
-        data.isTyping
-          ? data.user
-          : ""
-      );
-    }
-
-    function handleError(data) {
-      setError(data.message);
-    }
-
-    socket.on(
-      "connect",
-      handleConnect
-    );
-
-    socket.on(
-      "disconnect",
-      handleDisconnect
-    );
-
-    socket.on(
-      "new-message",
-      handleMessage
-    );
-
-    socket.on(
-      "connected-users",
-      handleUsers
-    );
-
-    socket.on(
-      "user-typing",
-      handleTyping
-    );
-
-    socket.on(
-      "chat-error",
-      handleError
-    );
-
-    socket.connect();
-
+    };
+    abortControllerRef.current = new AbortController();
+    poll(lastIdRef.current);
     return () => {
-      socket.off(
-        "connect",
-        handleConnect
-      );
+      active = false;
+      abortControllerRef.current?.abort();
+    };
+  }, [mode]);
 
-      socket.off(
-        "disconnect",
-        handleDisconnect
-      );
+  // SSE
+  useEffect(() => {
+    if (mode !== 'sse') return;
+    const eventSource = createSSEConnection();
+    eventSource.addEventListener('update', (e) => {
+      try {
+        const payload = JSON.parse(e.data);
+        if (payload.data) setRequests(payload.data);
+      } catch (err) {
+        console.error('SSE error:', err);
+      }
+    });
+    eventSource.onerror = () => {
+      console.warn('SSE error, reconectando...');
+    };
+    return () => eventSource.close();
+  }, [mode]);
 
-      socket.off(
-        "new-message",
-        handleMessage
-      );
-
-      socket.off(
-        "connected-users",
-        handleUsers
-      );
-
-      socket.off(
-        "user-typing",
-        handleTyping
-      );
-
-      socket.off(
-        "chat-error",
-        handleError
-      );
-
+  // WebSocket
+  useEffect(() => {
+    if (mode !== 'websocket') return;
+    socket.connect();
+    socket.on('request-update', (data) => {
+      setRequests(data);
+    });
+    return () => {
+      socket.off('request-update');
       socket.disconnect();
     };
-  }, [user]);
+  }, [mode]);
+
+  // Carga inicial
+  useEffect(() => {
+    loadRequests('sync');
+  }, []);
 
   return (
     <main className="container py-4">
-      <h1>💬 ChatLab</h1>
+      <h1>Sistema de Solicitudes</h1>
+      <p className="lead">SmartNotify Solutions</p>
 
-      <p className="lead">
-        Etapa 2: comunicación asíncrona
-      </p>
-
-      {error && (
-        <div className="alert alert-danger">
-          ⚠️ {error}
-        </div>
-      )}
-
-      <aside className="card shadow-sm mt-3">
-        <div className="card-header">
-          <strong>
-            👥 Usuarios conectados
-          </strong>
-        </div>
-
-        <div className="card-body">
-          {connectedUsers.length === 0 ? (
-            <p className="text-secondary">
-              No hay usuarios registrados.
-            </p>
-          ) : (
-            <ul className="list-group">
-              {connectedUsers.map(
-                (
-                  connectedUser,
-                  index
-                ) => (
-                  <li
-                    key={`${connectedUser}-${index}`}
-                    className="list-group-item"
-                  >
-                    🟢 {connectedUser}
-                  </li>
-                )
-              )}
-            </ul>
-          )}
-        </div>
-      </aside>
-
-      <div
-        className={`alert ${connected
-          ? "alert-success"
-          : "alert-secondary"
-          }`}
-      >
-        {connected
-          ? "🟢 Conectado"
-          : "🔴 Desconectado"}
+      <div className="mb-3">
+        <label className="form-label">Tipo de comunicación:</label>
+        <select className="form-select" value={mode} onChange={(e) => setMode(e.target.value)}>
+          <option value="sync">Síncrona (GET/POST)</option>
+          <option value="async">Asíncrona (fetch)</option>
+          <option value="polling">Polling (cada 10s)</option>
+          <option value="longpolling">Long Polling</option>
+          <option value="sse">Server-Sent Events</option>
+          <option value="websocket">WebSocket</option>
+        </select>
       </div>
 
-      {typingUser && (
-        <p className="text-secondary">
-          ⌨️ {typingUser} está escribiendo...
-        </p>
-      )}
+      {error && <div className="alert alert-danger">{error}</div>}
+      {loading && <div className="alert alert-info">Cargando...</div>}
 
-      <div className="card shadow-sm mb-3">
-        <div className="card-body">
-          <label
-            htmlFor="user"
-            className="form-label fw-bold"
-          >
-            👤 Nombre
-          </label>
+      <RequestForm onSubmit={handleCreate} />
 
-          <input
-            id="user"
-            className="form-control"
-            minLength="3"
-            maxLength="20"
-            value={user}
-            onChange={handleUserChange}
-          />
-        </div>
-      </div>
-
-      <button
-        type="button"
-        className="btn btn-outline-primary mb-3"
-        onClick={loadMessages}
-        disabled={loading}
-      >
-        🔄 Consultar mensajes
+      <button className="btn btn-outline-primary mb-3" onClick={() => loadRequests('async')} disabled={loading}>
+        Actualizar (Async)
       </button>
 
-      <MessageList
-        messages={messages}
-        currentUser={user}
-      />
-
-      <MessageForm
-        user={user}
-        onSend={handleSend}
-        onTyping={handleTyping}
-        disabled={
-          user.trim().length < 3 ||
-          !connected
-        }
+      <RequestList
+        requests={requests}
+        onUpdate={handleUpdate}
+        onCancel={handleCancel}
+        onResolve={handleResolve}
       />
     </main>
   );
